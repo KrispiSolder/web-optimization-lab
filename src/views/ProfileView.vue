@@ -1,12 +1,13 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
-import { fetchCourses, fetchModules, fetchLaboratories, isConfigured } from '@/lib/api'
+import { fetchCourses, fetchModules, fetchLaboratories, fetchStudentGroup, isConfigured } from '@/lib/api'
 import { useAuthStore } from '@/stores/auth'
 
 const auth = useAuthStore()
 const configured = isConfigured()
 
 const visitedLabs = ref<Array<{ id: string; title: string; mode: string; attempts: number; maxAttempts: number; attemptStatus: string }>>([])
+const studentGroup = ref<{ id: string; name: string } | null>(null)
 const loading = ref(false)
 const error = ref<string | null>(null)
 
@@ -40,6 +41,12 @@ async function load() {
       }
     }
     visitedLabs.value = labs
+
+    // Группа студента
+    if (auth.user?.id) {
+      const grp = await fetchStudentGroup(auth.user.id)
+      studentGroup.value = grp
+    }
   } catch (cause) {
     error.value = cause instanceof Error ? cause.message : 'Не удалось загрузить профиль'
   } finally {
@@ -81,13 +88,17 @@ if (configured) {
               <dt class="text-muted">Роль</dt>
               <dd class="font-semibold">{{ auth.role ?? 'не назначена' }}</dd>
             </div>
+            <div class="flex justify-between gap-3 border-b border-line pb-2">
+              <dt class="text-muted">Группа</dt>
+              <dd class="font-semibold">{{ studentGroup?.name || '—' }}</dd>
+            </div>
             <div class="flex justify-between gap-3">
               <dt class="text-muted">Режим</dt>
-              <dd>{{ auth.isDemo ? 'демо (локальные данные)' : 'Supabase' }}</dd>
+              <dd>Supabase</dd>
             </div>
           </dl>
-          <p v-if="auth.isDemo" class="mt-4 rounded-md bg-warn-soft px-3 py-2 text-xs text-warn">
-            В рабочей системе роль назначает администратор. В демо-режиме роль выбирается в настройках системы.
+          <p class="mt-4 rounded-md bg-warn-soft px-3 py-2 text-xs text-warn">
+            Роль назначает администратор. Изменение роли через API профиля запрещено.
           </p>
         </section>
 

@@ -366,6 +366,108 @@ export async function fetchGroups(): Promise<Group[]> {
 }
 
 /* ------------------------------------------------------------------ */
+/*  Студенты                                                          */
+/* ------------------------------------------------------------------ */
+
+export interface StudentRow {
+  id: string
+  display_name: string | null
+  role: string
+  status: string
+  created_at: string
+  group_id: string | null
+  group_name: string | null
+}
+
+export async function fetchStudents(): Promise<StudentRow[]> {
+  const { data, error } = await requireSupabase()
+    .from('profiles')
+    .select(`
+      *,
+      group_members (
+        group_id
+      )
+    `)
+    .eq('role', 'student')
+    .order('display_name', { ascending: true })
+  if (error) throw new Error(error.message ?? 'Ошибка Supabase')
+
+  const groups = await fetchGroups()
+  const groupMap = new Map(groups.map((g) => [g.id, g.name]))
+
+  const rows: StudentRow[] = (data ?? []).map((p) => {
+    const membership = (p as any).group_members?.[0]
+    return {
+      id: p.id,
+      display_name: p.display_name,
+      role: p.role,
+      status: p.status,
+      created_at: p.created_at,
+      group_id: membership?.group_id ?? null,
+      group_name: membership?.group_id ? groupMap.get(membership.group_id) ?? null : null,
+    }
+  })
+  return rows
+}
+
+export async function createStudent(payload: {
+  fio: string
+  group_id: string
+}): Promise<StudentRow> {
+  const sb = requireSupabase()
+  const id = crypto.randomUUID()
+
+  const { error: insertError } = await sb
+    .from('profiles')
+    .insert({
+      id,
+      display_name: payload.fio,
+      role: 'student',
+      status: 'pending',
+      created_at: new Date().toISOString(),
+    })
+  if (insertError) throw new Error(insertError.message ?? 'Ошибка создания студента')
+
+  const { error: memberError } = await sb
+    .from('group_members')
+    .insert({
+      group_id: payload.group_id,
+      user_id: id,
+      joined_at: new Date().toISOString(),
+    })
+  if (memberError) throw new Error(memberError.message ?? 'Ошибка добавления в группу')
+
+  const groups = await fetchGroups()
+  const groupMap = new Map(groups.map((g) => [g.id, g.name]))
+
+  return {
+    id,
+    display_name: payload.fio,
+    role: 'student',
+    status: 'pending',
+    created_at: new Date().toISOString(),
+    group_id: payload.group_id,
+    group_name: groupMap.get(payload.group_id) ?? null,
+  }
+}
+
+export async function removeStudent(id: string): Promise<void> {
+  const sb = requireSupabase()
+  await sb.from('group_members').delete().eq('user_id', id)
+  await sb.from('profiles').delete().eq('id', id)
+}
+
+export async function fetchStudentGroup(userId: string): Promise<{ id: string; name: string } | null> {
+  const { data, error } = await requireSupabase()
+    .from('group_members')
+    .select('group_id, groups (id, name)')
+    .eq('user_id', userId)
+    .maybeSingle()
+  if (error) return null
+  return (data as any)?.groups ?? null
+}
+
+/* ------------------------------------------------------------------ */
 /*  Профили                                                           */
 /* ------------------------------------------------------------------ */
 

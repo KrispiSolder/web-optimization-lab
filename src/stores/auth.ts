@@ -4,34 +4,19 @@ import type { User } from '@supabase/supabase-js'
 import type { Profile, Role } from '@/types/models'
 import { isSupabaseConfigured, supabase } from '@/lib/supabase'
 
-const DEMO_ROLE_KEY = 'wol.demoRole'
-
-function readDemoRole(): Role {
-  const stored = localStorage.getItem(DEMO_ROLE_KEY)
-  return stored === 'admin' ? 'admin' : 'student'
-}
-
 export const useAuthStore = defineStore('auth', () => {
   const user = ref<User | null>(null)
   const profile = ref<Profile | null>(null)
   const loading = ref(true)
   const error = ref<string | null>(null)
-  /** Демо-режим включается автоматически, если Supabase не сконфигурирован. */
-  const isDemo = ref(!isSupabaseConfigured)
-  const demoRole = ref<Role>(readDemoRole())
 
   let initialized = false
 
-  const role = computed<Role | null>(() =>
-    isDemo.value ? demoRole.value : (profile.value?.role ?? null),
-  )
+  const role = computed<Role | null>(() => profile.value?.role ?? null)
 
-  const isAuthenticated = computed(() => isDemo.value || user.value !== null)
+  const isAuthenticated = computed(() => user.value !== null)
 
   const displayName = computed(() => {
-    if (isDemo.value) {
-      return demoRole.value === 'admin' ? 'Демо-администратор' : 'Демо-студент'
-    }
     return profile.value?.display_name ?? user.value?.email ?? 'Пользователь'
   })
 
@@ -101,7 +86,7 @@ export const useAuthStore = defineStore('auth', () => {
 
   async function signIn(email: string, password: string) {
     if (!supabase) {
-      error.value = 'Supabase не настроен: доступен только демо-режим.'
+      error.value = 'Supabase не настроен'
       return false
     }
     error.value = null
@@ -115,9 +100,26 @@ export const useAuthStore = defineStore('auth', () => {
     return true
   }
 
-  async function signInOrRegisterByFio(fio: string, password: string) {
+  /** Найти профиль по ФИО (не учитывает регистр) */
+  async function findProfileByFio(fio: string): Promise<Profile | null> {
+    if (!supabase) return null
+    const { data, error: err } = await supabase
+      .from('profiles')
+      .select('*')
+      .ilike('display_name', fio.trim())
+      .maybeSingle<Profile>()
+    if (err) return null
+    return data ?? null
+  }
+
+  /**
+   * Зарегистрировать студента при первом входе.
+   * Создаёт аккаунт в Supabase Auth, привязывает профиль к auth-users.id.
+   * Если был pending-профиль (создан админом) — заменяет его на активированный.
+   */
+  async function registerStudentByFio(fio: string, password: string): Promise<boolean> {
     if (!supabase) {
-      error.value = 'Supabase не настроен: доступен только демо-режим.'
+      error.value = 'Supabase не настроен'
       return false
     }
     if (!fio || !password) {
@@ -129,14 +131,7 @@ export const useAuthStore = defineStore('auth', () => {
     error.value = null
     loading.value = true
 
-    // 1. Пробуем войти
-    const { error: signInError } = await supabase.auth.signInWithPassword({ email, password })
-    if (!signInError) {
-      loading.value = false
-      return true
-    }
-
-    // 2. Если пользователя нет — регистрируем автоматически
+    // 1. Регистрируемся в Supabase Auth
     const { error: signUpError, data } = await supabase.auth.signUp({
       email,
       password,
@@ -145,7 +140,7 @@ export const useAuthStore = defineStore('auth', () => {
 
     if (signUpError) {
       if (signUpError.message.includes('already registered')) {
-        error.value = 'Пользователь с таким ФИО уже есть, но пароль неверен'
+        error.value = 'Пользователь с таким ФИО уже зарегистрирован. Войдите с паролем.'
       } else {
         error.value = signUpError.message
       }
@@ -153,32 +148,60 @@ export const useAuthStore = defineStore('auth', () => {
       return false
     }
 
-    // 3. Обновляем профиль: задаём отображаемое имя
     const u = data.user
-    if (u) {
-      await supabase.from('profiles').update({ display_name: fio }).eq('id', u.id)
+    if (!u) {
+      error.value = 'Не удалось создать аккаунт'
+      loading.value = false
+      return false
     }
 
-    // 4. Пробуем войти после регистрации
-    const { error: signInAfterError } = await supabase.auth.signInWithPassword({ email, password })
+    // 2. Если админ создал pending-профиль — переносим его данные на auth-users.id
+    const existing = await findProfileByFio(fio)
+    if (existing && existing.id !== u.id && existing.status === 'pending') {
+      // Переносим членство в группе на новый id
+      try {
+        await supabase
+          .from('group_members')
+          .update({ user_id: u.id })
+          .eq('user_id', existing.id)
+      } catch {
+        // group_members может не существовать — игнорируем
+      }
+      // Удаляем старый pending-профиль
+      await supabase.from('profiles').delete().eq('id', existing.id)
+    }
+
+    // 3. Создаём/обновляем профиль с id = auth.users.id
+    const { error: upsertError } = await supabase.from('profiles').upsert({
+      id: u.id,
+      display_name: fio,
+      role: 'student',
+      status: 'active',
+      created_at: new Date().toISOString(),
+    })
+
+    if (upsertError) {
+      error.value = upsertError.message
+      loading.value = false
+      return false
+    }
+
+    // 4. Входим
+    const { error: signInError } = await supabase.auth.signInWithPassword({ email, password })
     loading.value = false
-    if (signInAfterError) {
-      error.value = 'Аккаунт создан. Подтвердите вход.'
+    if (signInError) {
+      error.value = 'Аккаунт создан. Войдите с паролем.'
       return false
     }
     return true
   }
 
   async function signOut() {
-    if (!supabase) return
-    await supabase.auth.signOut()
+    if (supabase) {
+      await supabase.auth.signOut()
+    }
     user.value = null
     profile.value = null
-  }
-
-  function setDemoRole(next: Role) {
-    demoRole.value = next
-    localStorage.setItem(DEMO_ROLE_KEY, next)
   }
 
   return {
@@ -186,15 +209,14 @@ export const useAuthStore = defineStore('auth', () => {
     profile,
     loading,
     error,
-    isDemo,
-    demoRole,
+    isSupabaseConfigured,
     role,
     displayName,
     isAuthenticated,
     init,
     signIn,
-    signInOrRegisterByFio,
+    findProfileByFio,
+    registerStudentByFio,
     signOut,
-    setDemoRole,
   }
 })

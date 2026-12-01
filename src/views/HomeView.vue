@@ -94,8 +94,8 @@ if (configured) {
           </RouterLink>
           <RouterLink v-else :to="{ name: 'profile' }" class="btn">Мои результаты</RouterLink>
         </div>
-        <p v-if="auth.isDemo" class="mt-4 rounded-md bg-warn-soft px-3 py-2 text-sm text-warn">
-          Демо-режим: Supabase не подключён, данные загружаются из каталога Supabase после настройки.
+        <p class="mt-4 rounded-md bg-warn-soft px-3 py-2 text-sm text-warn">
+          Данные загружаются из Supabase. Если таблицы пусты, создайте курсы и лаборатории в разделе «Администрирование».
         </p>
       </div>
 

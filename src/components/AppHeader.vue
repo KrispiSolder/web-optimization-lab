@@ -19,6 +19,7 @@ const navigation = computed(() => {
     { name: 'profile', label: 'Личный кабинет' },
   ]
   if (auth.role === 'admin') {
+    items.push({ name: 'admin-students', label: 'Студенты' })
     items.push({ name: 'admin', label: 'Администрирование' })
   }
   return items
@@ -59,9 +60,7 @@ async function handleSignOut() {
       </nav>
 
       <div class="ml-auto flex items-center gap-2">
-        <span v-if="auth.isDemo" class="tag-warn hidden sm:inline-flex">демо-режим</span>
-
-        <template v-else-if="auth.isAuthenticated">
+        <template v-if="auth.isAuthenticated">
           <div class="relative">
             <button class="btn !py-1.5 text-sm" type="button" @click="menuOpen = !menuOpen">
               {{ auth.displayName }}

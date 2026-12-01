@@ -77,6 +77,12 @@ const routes: RouteRecordRaw[] = [
     meta: { title: 'Администрирование', requiresAuth: true, roles: ['admin'] },
   },
   {
+    path: '/admin/students',
+    name: 'admin-students',
+    component: () => import('@/views/StudentsView.vue'),
+    meta: { title: 'Студенты', requiresAuth: true, roles: ['admin'] },
+  },
+  {
     path: '/forbidden',
     name: 'forbidden',
     component: () => import('@/views/ForbiddenView.vue'),
