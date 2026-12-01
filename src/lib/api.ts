@@ -322,6 +322,90 @@ export async function fetchAssignments(): Promise<Assignment[]> {
   )
 }
 
+export async function fetchAssignmentsByGroup(groupId: string): Promise<Assignment[]> {
+  return handle(
+    requireSupabase()
+      .from('assignments')
+      .select('*')
+      .eq('group_id', groupId)
+      .order('created_at', { ascending: false }),
+  )
+}
+
+/**
+ * Загружает задание с цепочкой связей:
+ * Assignment → TaskVersion → Task → Laboratory → Module → Course
+ */
+export async function fetchAssignmentWithDetails(id: string): Promise<{
+  assignment: Assignment
+  taskVersion: TaskVersion
+  task: Task
+  lab: Laboratory
+  module: Module
+  course: Course
+  group: Group
+} | null> {
+  const sb = requireSupabase()
+
+  const { data: assignment, error: aError } = await sb
+    .from('assignments')
+    .select('*')
+    .eq('id', id)
+    .single()
+  if (aError || !assignment) return null
+
+  const { data: taskVersion, error: tvError } = await sb
+    .from('task_versions')
+    .select('*')
+    .eq('id', assignment.task_version_id)
+    .single()
+  if (tvError || !taskVersion) return null
+
+  const { data: task, error: tError } = await sb
+    .from('tasks')
+    .select('*')
+    .eq('id', taskVersion.task_id)
+    .single()
+  if (tError || !task) return null
+
+  const { data: lab, error: lError } = await sb
+    .from('laboratories')
+    .select('*')
+    .eq('id', task.laboratory_id)
+    .single()
+  if (lError || !lab) return null
+
+  const { data: module, error: mError } = await sb
+    .from('modules')
+    .select('*')
+    .eq('id', lab.module_id)
+    .single()
+  if (mError || !module) return null
+
+  const { data: course, error: cError } = await sb
+    .from('courses')
+    .select('*')
+    .eq('id', module.course_id)
+    .single()
+  if (cError || !course) return null
+
+  const { data: group } = await sb
+    .from('groups')
+    .select('*')
+    .eq('id', assignment.group_id)
+    .single()
+
+  return {
+    assignment,
+    taskVersion,
+    task,
+    lab,
+    module,
+    course,
+    group: group ?? null,
+  }
+}
+
 export async function createAssignment(
   payload: Partial<Assignment>,
 ): Promise<Assignment> {

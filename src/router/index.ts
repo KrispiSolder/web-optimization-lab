@@ -59,6 +59,12 @@ const routes: RouteRecordRaw[] = [
     meta: { title: 'Задание', requiresAuth: true },
   },
   {
+    path: '/my-assignments',
+    name: 'my-assignments',
+    component: () => import('@/views/MyAssignmentsView.vue'),
+    meta: { title: 'Мои задания', requiresAuth: true },
+  },
+  {
     path: '/profile',
     name: 'profile',
     component: () => import('@/views/ProfileView.vue'),

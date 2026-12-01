@@ -16,6 +16,7 @@ const roleLabel: Record<Role, string> = {
 const navigation = computed(() => {
   const items = [
     { name: 'courses', label: 'Курсы' },
+    { name: 'my-assignments', label: 'Мои задания' },
     { name: 'profile', label: 'Личный кабинет' },
   ]
   if (auth.role === 'admin') {

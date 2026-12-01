@@ -1,19 +1,23 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
 import { useRoute } from 'vue-router'
-import { fetchAssignments, fetchTasks, fetchTaskVersions, fetchCourses, fetchModules, fetchLaboratories, isConfigured } from '@/lib/api'
-import type { Assignment, Task, TaskVersion, Course, Module, Laboratory } from '@/types/models'
+import {
+  fetchAssignmentWithDetails,
+  isConfigured,
+} from '@/lib/api'
+import type { Assignment, TaskVersion, Task, Laboratory, Module, Course } from '@/types/models'
 
 const route = useRoute()
 const configured = isConfigured()
 const assignmentId = String(route.params.id)
 
 const assignment = ref<Assignment | null>(null)
-const task = ref<Task | null>(null)
 const taskVersion = ref<TaskVersion | null>(null)
+const task = ref<Task | null>(null)
 const lab = ref<Laboratory | null>(null)
 const module = ref<Module | null>(null)
 const course = ref<Course | null>(null)
+const group = ref<{ id: string; name: string } | null>(null)
 const loading = ref(false)
 const error = ref<string | null>(null)
 
@@ -26,35 +30,18 @@ async function load() {
   loading.value = true
   error.value = null
   try {
-    const assignments = await fetchAssignments()
-    const foundAssignment = assignments.find((a) => a.id === assignmentId)
-    if (!foundAssignment) return
-    assignment.value = foundAssignment
-
-    const tasks = await fetchTasks()
-    task.value = tasks.find((t) => t.laboratory_id === (foundAssignment as any).laboratory_id) ?? null
-    // Note: Supabase Assignment has task_version_id, not laboratory_id directly.
-    // For MVP we resolve via tasks table.
-    if (task.value) {
-      const versions = await fetchTaskVersions(task.value.id)
-      taskVersion.value = versions.find((v) => v.id === foundAssignment.task_version_id) ?? versions[0] ?? null
+    const details = await fetchAssignmentWithDetails(assignmentId)
+    if (!details) {
+      assignment.value = null
+      return
     }
-
-    // Resolve lab → module → course for breadcrumbs
-    const courses = await fetchCourses()
-    for (const c of courses) {
-      const mods = await fetchModules(c.id)
-      for (const m of mods) {
-        const labs = await fetchLaboratories(m.id)
-        const foundLab = labs.find((l) => l.id === (task.value?.laboratory_id ?? ''))
-        if (foundLab) {
-          course.value = c
-          module.value = m
-          lab.value = foundLab
-          return
-        }
-      }
-    }
+    assignment.value = details.assignment
+    taskVersion.value = details.taskVersion
+    task.value = details.task
+    lab.value = details.lab
+    module.value = details.module
+    course.value = details.course
+    group.value = details.group
   } catch (cause) {
     error.value = cause instanceof Error ? cause.message : 'Не удалось загрузить задание'
   } finally {
@@ -81,15 +68,24 @@ onMounted(() => {
     <nav class="text-sm text-muted" aria-label="Хлебные крошки">
       <RouterLink :to="{ name: 'courses' }" class="hover:text-ink">Курсы</RouterLink>
       <span aria-hidden="true"> / </span>
+      <RouterLink v-if="course" :to="{ name: 'course', params: { id: course.id } }" class="hover:text-ink">
+        {{ course.code }}
+      </RouterLink>
+      <span v-if="module" aria-hidden="true"> / </span>
+      <RouterLink v-if="lab" :to="{ name: 'lab', params: { id: lab.id } }" class="hover:text-ink">
+        {{ lab.title }}
+      </RouterLink>
+      <span aria-hidden="true"> / </span>
       <span class="text-ink">Задание</span>
     </nav>
 
     <header class="card">
       <div class="flex flex-wrap items-center gap-2">
         <span class="tag">задание</span>
+        <span v-if="group" class="tag-warn">группа: {{ group.name }}</span>
         <span v-if="dueLabel" class="tag-warn">до {{ dueLabel }}</span>
       </div>
-      <h1 class="mt-3 text-3xl">{{ taskVersion?.statement ?? assignment.id }}</h1>
+      <h1 class="mt-3 text-3xl">{{ taskVersion?.statement || 'Задание' }}</h1>
       <dl class="mt-4 grid gap-3 text-sm sm:grid-cols-3">
         <div>
           <dt class="text-muted">Максимальный балл</dt>
@@ -108,12 +104,8 @@ onMounted(() => {
 
     <div class="grid gap-4 lg:grid-cols-[1.1fr_0.9fr]">
       <section class="card">
-        <h2 class="text-lg">Критерии оценивания</h2>
-        <ol class="mt-3 list-decimal space-y-2 pl-5 text-sm">
-          <li v-if="taskVersion?.rubric_json" class="text-sm text-muted">
-            Критерий оценки (рубрика подключается на этапе 3).
-          </li>
-        </ol>
+        <h2 class="text-lg">Описание задания</h2>
+        <p class="mt-2 text-sm text-muted">{{ taskVersion?.statement || 'Описание отсутствует' }}</p>
         <p class="mt-4 text-xs text-muted">
           Критерии привязаны к версии задания. Изменение опубликованного задания создаёт новую
           версию и не меняет уже начатые попытки.
